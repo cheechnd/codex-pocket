@@ -877,3 +877,31 @@ test('existing session drafts migrate to persistent storage without losing text'
   expect(await page.evaluate(() => sessionStorage.getItem('pocket-drafts-v1'))).toBeNull();
   expect(await page.evaluate(() => localStorage.getItem('pocket-drafts-v1'))).toContain('Earlier session draft');
 });
+
+test('system error shows the actual turn error and allows explicit recovery while unknown sends remain locked', async ({ page }) => {
+  const message = 'You have hit your usage limit. Try again at Dec 2, 10:20 AM.';
+  const failed = { ...scratchThread, status: { type: 'systemError', activeFlags: [] }, latestTurn: { id: 'failed-turn', status: 'failed', error: message } };
+  await routeHistory(page, () => history(failed, []));
+  await page.route('**/api/submissions', route => route.fulfill({ json: [] }));
+  await page.route('**/api/submissions/*', route => route.fulfill({ status: 404, json: { error: 'not-found' } }));
+  let sends = 0;
+  await page.route('**/api/threads/*/messages', route => {
+    sends++;
+    return route.fulfill({ json: { id: route.request().postDataJSON().clientSubmissionId, threadId: 'thread-1', state: 'outcome-unknown', message: 'Outcome unknown. Check send status.' } });
+  });
+  await pair(page);
+  await page.getByRole('button', { name: /Scratch conversation/ }).click();
+  await expect(page.locator('#activity')).toHaveText('Turn failed');
+  await expect(page.locator('#submission-status')).toHaveText(message);
+  await page.locator('#draft').fill('Keep this draft');
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+  expect(sends).toBe(0);
+  await page.screenshot({ path: '.local/send-system-error.png' });
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.locator('#submission-status')).toContainText('Outcome unknown');
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+  await expect(page.locator('#draft')).toHaveValue('Keep this draft');
+  await page.reload(); await page.getByRole('button', { name: /Scratch conversation/ }).click();
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+  expect(sends).toBe(1);
+});

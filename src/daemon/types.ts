@@ -1,5 +1,5 @@
 export interface ThreadStatus { type: string; activeFlags?: string[] }
-export interface Thread { id: string; name?: string | null; cwd: string; preview?: string; updatedAt?: number; recencyAt?: number | null; status: ThreadStatus; latestTurn?: { id: string; status: string } }
+export interface Thread { id: string; name?: string | null; cwd: string; preview?: string; updatedAt?: number; recencyAt?: number | null; status: ThreadStatus; latestTurn?: { id: string; status: string; error?: string } }
 export interface SavedThread extends Thread { loaded: boolean }
 export interface SavedPage { data: SavedThread[]; nextCursor: string | null }
 export interface QuestionTarget { itemId: string; turnId: string }

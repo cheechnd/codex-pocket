@@ -82,7 +82,7 @@ export class DaemonAdapter extends EventEmitter {
       // One turn header, without items/transcript, distinguishes completion from metadata updates.
       const page = await this.transport.request('thread/turns/list', { threadId: id, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' });
       const turn = page?.data?.[0];
-      if (this.validId(turn?.id) && ['inProgress', 'completed', 'failed', 'interrupted'].includes(turn.status)) thread.latestTurn = { id: turn.id, status: turn.status };
+      if (this.validId(turn?.id) && ['inProgress', 'completed', 'failed', 'interrupted'].includes(turn.status)) thread.latestTurn = { id: turn.id, status: turn.status, ...(typeof turn.error?.message === 'string' ? { error: turn.error.message.slice(0, 2048) } : {}) };
     } catch { /* Unavailable completion metadata must not invent an unread marker. */ }
     return thread;
   }
@@ -258,7 +258,7 @@ export class DaemonAdapter extends EventEmitter {
       }
       if (expectedTurnId && (thread.status.type !== 'active' || thread.latestTurn?.id !== expectedTurnId || thread.latestTurn.status !== 'inProgress')) throw new PocketError('conflict', 'The active turn changed or finished. Refresh and send again.');
       const steering = thread.status.type === 'active' && targetTurnId && thread.latestTurn?.id === targetTurnId && thread.latestTurn.status === 'inProgress';
-      if (thread.status.type !== 'idle' && !steering) throw new PocketError('busy', 'Conversation is busy. Refresh to send a follow-up to the current turn.');
+      if ((!['idle', 'systemError'].includes(thread.status.type) || thread.latestTurn?.status === 'inProgress') && !steering) throw new PocketError('busy', 'Conversation is busy. Refresh to send a follow-up to the current turn.');
       if (question) this.questionClaims.set(this.questionKey(id, question), clientSubmissionId);
       // User-approved single-device assumption: this is an observation, not an atomic CLI lock.
       dispatched = true;

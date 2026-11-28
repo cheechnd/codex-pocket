@@ -231,3 +231,17 @@ test('ambiguous follow-up blocks further writes and recovers by client ID withou
   assert.equal((await adapter.submission('follow-unknown')).state, 'accepted');
   assert.equal(mock.calls.filter(c => c.method === 'turn/steer').length, 1);
 });
+
+test('systemError permits an explicit new turn but preserves pending and active-turn guards', async t => {
+  const { adapter, mock } = await setup(t);
+  mock.status('systemError');
+  assert.equal((await adapter.read('thread-1')).latestTurn?.error, 'Synthetic turn failure');
+  const result = await adapter.send('thread-1', 'Explicit recovery message', 'recover-error');
+  assert.ok(result.turnId);
+  assert.equal(mock.calls.filter(c => c.method === 'turn/start').length, 1);
+  mock.status('notLoaded');
+  await assert.rejects(adapter.send('thread-2', 'blocked', 'unknown-status'), { code: 'busy' });
+  mock.status('systemError'); mock.turnMode('timeout');
+  assert.equal((await adapter.send('thread-2', 'uncertain', 'recover-unknown')).state, 'outcome-unknown');
+  await assert.rejects(adapter.send('thread-2', 'do not retry', 'recover-again'), { code: 'busy' });
+});

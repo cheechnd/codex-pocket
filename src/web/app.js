@@ -183,7 +183,7 @@ function setActivity(thread, blocked = false) {
 }
 async function api(path) { const res = await fetch(path, { cache: 'no-store' }); const body = await res.json(); if (!res.ok) { const err = new Error(body.message); err.code = body.error; if (res.status === 401) showPairing(); throw err; } return body; }
 function error(err) { $('error').textContent = typeof err === 'string' ? err : err.message; }
-function activity(thread, blocked = false) { return blocked || thread.status.activeFlags?.some(f => /approval|input/i.test(f)) ? 'Needs action in Codex CLI' : thread.status.type === 'active' ? 'Working' : thread.status.type; }
+function activity(thread, blocked = false) { return blocked || thread.status.activeFlags?.some(f => /approval|input/i.test(f)) ? 'Needs action in Codex CLI' : thread.status.type === 'active' ? 'Working' : thread.status.type === 'systemError' ? 'Turn failed' : thread.status.type; }
 async function status() {
   if (!authenticated) return;
   try { const state = await api('/api/status'); setConnection(state.connection); connected = state.connection === 'connected'; canAttachImages = state.canAttachImages === true; canBrowseHistory = state.canBrowseHistory === true; updateHistoryCapability(); updateComposer(); }
@@ -627,14 +627,15 @@ function updateComposer() {
   const targetTurnId = activeTurnId ?? (questionReply ? selected.question.turnId : null);
   const locked = pending && (['sending', 'outcome-unknown'].includes(pending.state) || (pending.state === 'accepted' && (!targetTurnId || pending.turnId !== targetTurnId)));
   const draftImages = selected ? attachments.get(selected.id) ?? [] : [];
-  $('send').disabled = !selected || !connected || !ready || (selected.status.type !== 'idle' && !activeTurnId) || selected.blocked || !!locked || !!preparationCount || (draftImages.length > 0 && !canAttachImages) || (!$('draft').value.trim() && !draftImages.length);
+  $('send').disabled = !selected || !connected || !ready || ((!['idle', 'systemError'].includes(selected.status.type) || selected.latestTurn?.status === 'inProgress') && !activeTurnId) || selected.blocked || !!locked || !!preparationCount || (draftImages.length > 0 && !canAttachImages) || (!$('draft').value.trim() && !draftImages.length);
   $('attach').disabled = !selected || !canAttachImages || !!locked || !!preparationCount || draftImages.length >= MAX_IMAGES;
   $('attach').title = canAttachImages ? 'Attach images' : 'Image attachments unavailable';
   $('send').setAttribute('aria-label', pending?.state === 'sending' ? 'Sending…' : 'Send');
   $('send').setAttribute('aria-busy', String(pending?.state === 'sending'));
   $('send').title = questionReply ? 'Reply to question' : activeTurnId ? 'Send follow-up' : 'Send';
   $('draft').placeholder = questionReply ? 'Reply to question' : activeTurnId ? 'Follow-up' : 'Message';
-  $('submission-status').textContent = pending && ['failed', 'outcome-unknown'].includes(pending.state) ? pending.message ?? '' : '';
+  const turnError = selected?.status.type === 'systemError' ? selected.latestTurn?.error || 'The last turn failed. You can send a new message to try again.' : '';
+  $('submission-status').textContent = pending && ['failed', 'outcome-unknown'].includes(pending.state) ? pending.message ?? turnError : turnError;
   $('submission-status').dataset.state = pending?.state ?? '';
   resizeDraft();
   $('check-submission').hidden = pending?.state !== 'outcome-unknown';
