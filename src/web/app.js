@@ -978,11 +978,21 @@ function fitViewport() {
       return;
     }
   } else rootScrollRecovery = undefined;
+  // Safari can retain keyboard-sized viewport values after editing ends.
+  // Let CSS size the shell again as soon as there is no focused text field.
+  const height = textFocused ? viewport.height : undefined;
+  const top = textFocused ? Math.max(0, viewport.offsetTop) : 0;
   const follow = followLatest;
-  if (selected && follow && (viewport.height !== appliedViewportHeight || viewport.offsetTop !== appliedViewportTop)) viewportFollowLock = true;
-  appliedViewportHeight = viewport.height; appliedViewportTop = viewport.offsetTop;
-  document.documentElement.style.setProperty('--app-height', `${viewport.height}px`);
-  document.documentElement.style.setProperty('--app-top', `${Math.max(0, viewport.offsetTop)}px`);
+  if (selected && follow && (height !== appliedViewportHeight || top !== appliedViewportTop)) viewportFollowLock = true;
+  appliedViewportHeight = height; appliedViewportTop = top;
+  const style = document.documentElement.style;
+  if (height === undefined) {
+    style.removeProperty('--app-height');
+    style.removeProperty('--app-top');
+  } else {
+    style.setProperty('--app-height', `${height}px`);
+    style.setProperty('--app-top', `${top}px`);
+  }
   if (follow) settleBottom();
 }
 function scheduleViewport() {
@@ -992,6 +1002,8 @@ function scheduleViewport() {
 window.visualViewport?.addEventListener('resize', scheduleViewport);
 window.visualViewport?.addEventListener('scroll', scheduleViewport);
 window.addEventListener('resize', scheduleViewport);
+window.addEventListener('pageshow', scheduleViewport);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleViewport(); });
 window.addEventListener('scroll', scheduleViewport, { passive: true });
 document.addEventListener('focusin', event => { if (event.target === $('draft') && followLatest) viewportFollowLock = true; scheduleViewport(); });
 $('draft').addEventListener('pointerdown', () => { if (followLatest) viewportFollowLock = true; });

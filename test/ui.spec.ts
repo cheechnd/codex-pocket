@@ -905,3 +905,22 @@ test('system error shows the actual turn error and allows explicit recovery whil
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
   expect(sends).toBe(1);
 });
+
+test('mobile list fills the screen despite a stale keyboard viewport', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.addInitScript(() => {
+    const viewport = Object.assign(new EventTarget(), { height: 416, width: 390, offsetTop: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { value: viewport });
+  });
+  await pair(page);
+  const height = () => page.locator('#app').evaluate(el => el.getBoundingClientRect().height);
+  await expect.poll(height).toBe(844);
+  const search = page.getByRole('searchbox');
+  await search.fill('Scratch');
+  await expect.poll(height).toBe(416);
+  // No viewport resize or rotation follows the keyboard dismissal.
+  await search.blur();
+  await expect.poll(height).toBe(844);
+  await expect(search).toHaveValue('Scratch');
+  await page.screenshot({ path: '.local/viewport-list-recovery.png' });
+});
