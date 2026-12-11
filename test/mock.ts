@@ -17,6 +17,7 @@ export async function mockDaemon() {
   let turnCount = 0;
   let sessionCount = 0;
   const metadata = new Map<string, Record<string, unknown>>();
+  let savedHistories = new Map<string, Entry[]>();
   let savedRecords: any[] = [
     { id: 'thread-1', name: 'Scratch conversation', cwd: '/scratch', preview: 'Hello', updatedAt: 1, recencyAt: 1, status: { type: 'idle' } },
     { id: 'thread-2', name: 'Other conversation', cwd: '/scratch', preview: 'Other', updatedAt: 1, recencyAt: 2, status: { type: 'idle' } },
@@ -65,10 +66,28 @@ export async function mockDaemon() {
     }
     const result = msg.method === 'initialize' ? { userAgent: 'codex/0.163.0' }
       : msg.method === 'thread/loaded/list' ? { data: loadedIds, nextCursor: null }
-      : msg.method === 'thread/list' ? (() => { const term = msg.params.searchTerm?.toLowerCase(); const records = savedRecords.filter(record => !term || String(record.name ?? '').toLowerCase().includes(term)); const start = msg.params.cursor ? Number(msg.params.cursor) : 0; const data = records.slice(start, start + (msg.params.limit ?? 50)); return { data, nextCursor: start + data.length < records.length ? String(start + data.length) : null }; })()
+      : msg.method === 'thread/list' ? (() => { const term = msg.params.searchTerm?.toLowerCase(); const records = savedRecords.filter(record => (!msg.params.cwd || record.cwd === msg.params.cwd) && (!term || String(record.name ?? '').toLowerCase().includes(term))); const start = msg.params.cursor ? Number(msg.params.cursor) : 0; const data = records.slice(start, start + (msg.params.limit ?? 50)); return { data, nextCursor: start + data.length < records.length ? String(start + data.length) : null }; })()
+      : msg.method === 'thread/searchOccurrences' ? (() => {
+        const query = msg.params.searchTerm.toLowerCase();
+        const data = (savedHistories.get(msg.params.threadId) ?? []).flatMap(({ turnId, item }) => {
+          const text = item.type === 'agentMessage' ? item.text ?? '' : item.type === 'userMessage'
+            ? (item.content ?? []).filter(part => part.type === 'text').map(part => part.text ?? '').join('\n') : '';
+          const start = text.toLowerCase().indexOf(query);
+          return start < 0 ? [] : [{ turnId, itemId: item.id, snippet: text, snippetMatchRange: { start, end: start + query.length } }];
+        }).slice(0, msg.params.limit);
+        return { data, nextCursor: null };
+      })()
       : msg.method === 'thread/read' ? { thread: { ...(savedRecords.find(record => record.id === msg.params.threadId) ?? { id: msg.params.threadId, name: msg.params.threadId === 'thread-2' ? 'Other conversation' : 'Scratch conversation', cwd: '/scratch', updatedAt: 1, status: { type: status } }), status: { type: status }, ...metadata.get(msg.params.threadId) } }
       : msg.method === 'thread/resume' ? (() => { if (!loadedIds.includes(msg.params.threadId)) loadedIds.push(msg.params.threadId); return { thread: savedRecords.find(record => record.id === msg.params.threadId) ?? { id: msg.params.threadId, name: 'Resumed conversation', cwd: '/scratch', preview: 'Resumed', updatedAt: 1, status: { type: status } } }; })()
       : msg.method === 'thread/turns/list' ? { data: [{ id: `sent-${turnCount}`, status: status === 'systemError' ? 'failed' : status === 'idle' ? 'completed' : 'inProgress', ...(status === 'systemError' ? { error: { message: 'Synthetic turn failure' } } : {}) }], nextCursor: null }
+      : msg.method === 'thread/items/list' && savedHistories.has(msg.params.threadId) ? (() => {
+        const { turnId, cursor, limit, sortDirection } = msg.params;
+        const items = savedHistories.get(msg.params.threadId)!.filter(entry => !turnId || entry.turnId === turnId);
+        if (sortDirection === 'desc') items.reverse();
+        const start = typeof cursor === 'object' && cursor ? items.findIndex(entry => entry.item.id === cursor.itemId) + 1 : Number(cursor ?? 0);
+        const data = items.slice(start, start + limit);
+        return { data, nextCursor: start + data.length < items.length ? String(start + data.length) : null };
+      })()
       : msg.method === 'thread/items/list' ? { data: msg.params.threadId === 'thread-2' ? [] : msg.params.cursor ? [{ turnId: 'older-turn', item: { id: 'old', type: 'agentMessage', text: 'Earlier history' } }] : [...entries].reverse(), nextCursor: msg.params.cursor ? null : 'older' }
       : { ok: true };
     ws.send(JSON.stringify(incompatible || msg.method === 'bad' ? { id: msg.id, error: { code: -32601, message: 'Unsupported method' } } : { id: msg.id, result }));
@@ -77,6 +96,12 @@ export async function mockDaemon() {
   return { directory: dir, socket, calls, replies, clients: wss.clients,
     metadata: (id: string, value: Record<string, unknown>) => { metadata.set(id, value); },
     saved: (records: Record<string, unknown>[]) => { savedRecords = records; },
+    useSavedHistories: (records: Record<string, unknown>[], histories: Map<string, Entry[]>) => {
+      const previous = savedRecords, previousLoaded = [...loadedIds];
+      savedRecords = records;
+      savedHistories = histories;
+      return () => { savedRecords = previous; loadedIds = previousLoaded; savedHistories.clear(); };
+    },
     loaded: (ids: string[]) => { loadedIds = [...ids]; },
     status: (value: string) => { status = value; },
     turnMode: (value: typeof turnMode) => { turnMode = value; },

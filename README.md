@@ -61,13 +61,20 @@ clear only their captured images; removal and unpairing also delete saved images
 If browser storage is unavailable or full, Pocket reports that attachments will
 last only while the app stays open. Sensitive API responses use no-store.
 
-Switch to **All** to browse older saved conversations. Search matches saved titles;
+Switch to **All** to browse older saved conversations. Both views search by
+conversation title, preview, or project path. **Search older conversations**
+continues a search through older history.
 **Load more** fetches another 50 summaries, up to 1,000 in the browser. This view
 includes non-archived interactive sessions across providers. Browsing never loads
 or starts a thread. Tapping an unloaded row explicitly resumes that same thread
 by ID, preserving its saved configuration, then opens its latest history. Nothing
 is sent automatically. Archived sessions remain outside the current UI.
-Loaded-view search also matches project paths.
+
+**Search messages** finds literal text in saved user and assistant messages
+within one selected project directory. Results show the first match per
+conversation. Open a result to see the matching turn, then use **Go to latest
+message** to return to the current transcript. This uses the local daemon's
+message-search support.
 
 Use **New chat** to open a fresh conversation draft. Choose a recent project,
 **New folder**, or **Use another folder** for an existing absolute path.

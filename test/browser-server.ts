@@ -10,7 +10,27 @@ let code = access.pairingCode();
 const app = createApp(adapter, 44318, { access: { authenticate: (...args: Parameters<AccessControl['authenticate']>) => access.authenticate(...args), pair: (...args: Parameters<AccessControl['pair']>) => access.pair(...args), logout: (...args: Parameters<AccessControl['logout']>) => access.logout(...args), isValid: (id: string | undefined) => access.isValid(id) } as AccessControl, attachments: new AttachmentStore(`${mock.directory}/attachments`), webRoot: new URL('../dist/src/web/', import.meta.url) });
 // Separate test-only control port, never included in production server.
 import { createServer } from 'node:http';
+let restoreSearchFixture: (() => void) | undefined;
 const control = createServer((req, res) => {
+  if (req.url === '/message-search-fixture') {
+    const record = (id: string, name: string, cwd = '/scratch/charting') => ({ id, name, cwd, preview: 'Chart review', status: { type: 'idle' } });
+    const literal = 'ParseError: fit(x[0]) failed!';
+    const match = { turnId: 'matching-turn', item: { id: 'matching-message', type: 'agentMessage', text: '```text\n' + literal + '\n```' } };
+    restoreSearchFixture = mock.useSavedHistories([
+      record('chart-tool', 'Tool-only fixture'),
+      ...Array.from({ length: 11 }, (_, i) => record(`chart-filler-${i}`, `Review ${i}`)),
+      record('chart-old', 'Compare chart colors'),
+      record('other-project', 'Another project fixture', '/scratch/weather'),
+      record('chart-user', 'Check the legend'),
+    ], new Map([
+      ['chart-old', [match, ...Array.from({ length: 60 }, (_, i) => ({ turnId: `recent-turn-${i}`, item: { id: `recent-item-${i}`, type: 'agentMessage', text: `Recent answer ${i}` } }))]],
+      ['chart-tool', [{ ...match, item: { ...match.item, type: 'commandExecution' } }]],
+      ['other-project', [match]],
+      ['chart-user', [{ ...match, item: { id: 'matching-user', type: 'userMessage', content: [{ type: 'text', text: literal }] } }]],
+    ]));
+    res.end('ok'); return;
+  }
+  if (req.url === '/restore-message-search-fixture') { restoreSearchFixture?.(); restoreSearchFixture = undefined; res.end('ok'); return; }
   if (req.url === '/large-image-history') {
     mock.metadata('thread-1', { name: 'Scratch conversation', preview: 'Large image history fixture' });
     mock.metadata('thread-2', { name: 'Other conversation', preview: 'Other fixture' });

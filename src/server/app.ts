@@ -57,6 +57,15 @@ export function createApp(adapter: DaemonAdapter, port = 4317, options: { access
       const newSession = /^\/api\/new-session\/([0-9a-f-]{36})$/i.exec(url.pathname);
       if (req.method === 'GET' && newSession) return json(200, await newSessions.get(newSession[1]));
       if (req.method === 'GET' && url.pathname === '/api/threads') return json(200, await adapter.list());
+      if (req.method === 'POST' && url.pathname === '/api/message-search') {
+        const input = await readJSON(req, 32 * 1024);
+        if (typeof input?.project !== 'string' || typeof input.query !== 'string' || (input.cursor != null && typeof input.cursor !== 'string')) throw new PocketError('input', 'Invalid message search');
+        const abort = new AbortController();
+        res.once('close', () => abort.abort());
+        const matches = await adapter.searchMessages(input.project, input.query, input.cursor ?? undefined, abort.signal);
+        if (!res.destroyed) return json(200, matches);
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/api/saved-threads') {
         const cursor = url.searchParams.get('cursor') ?? undefined;
         const search = url.searchParams.get('search') ?? undefined;
@@ -83,7 +92,10 @@ export function createApp(adapter: DaemonAdapter, port = 4317, options: { access
         if (req.method === 'GET' && action === 'history') {
           const cursor = url.searchParams.get('cursor') ?? undefined;
           if (cursor && cursor.length > 4096) throw new PocketError('input', 'Cursor too long');
-          const page = await adapter.history(id, cursor);
+          const turnId = url.searchParams.get('turn');
+          const itemId = url.searchParams.get('item');
+          if ((turnId === null) !== (itemId === null)) throw new PocketError('input', 'Invalid history position');
+          const page = await adapter.history(id, cursor, turnId !== null && itemId !== null ? { turnId, itemId } : undefined);
           return json(200, options.attachments ? await options.attachments.history(id, page) : page);
         }
         if (req.method === 'GET' && action === 'events') {
@@ -123,6 +135,7 @@ export function createApp(adapter: DaemonAdapter, port = 4317, options: { access
       }
       json(404, { error: 'not-found', message: 'Endpoint unavailable' });
     } catch (error) {
+      if (res.destroyed) return;
       if (res.headersSent) { res.destroy(); return; }
       const code = error instanceof PocketError ? error.code : 'unavailable';
       const message = error instanceof PocketError ? error.message : 'Daemon unavailable; start Codex normally on the computer, or verify the explicitly selected socket';

@@ -39,13 +39,32 @@ test('saved search is trimmed and paginated without broad transcript access', as
   const first = await adapter.saved(undefined, '  project  ');
   assert.equal(first.data.length, 50);
   assert.equal(first.nextCursor, '50');
-  assert.equal(mock.calls.find(call => call.method === 'thread/list').params.searchTerm, 'project');
-  const second = await adapter.saved(first.nextCursor!);
+  assert.equal(mock.calls.find(call => call.method === 'thread/list').params.searchTerm, undefined);
+  const second = await adapter.saved(first.nextCursor!, 'project');
   assert.equal(second.data.length, 1);
   assert.equal(second.data[0].id, 'saved-50');
   assert.equal(mock.calls.some(call => ['thread/items/list', 'thread/resume', 'turn/start'].includes(call.method)), false);
   await assert.rejects(adapter.saved('x'.repeat(4097)), { code: 'input' });
   await assert.rejects(adapter.saved(undefined, 'x'.repeat(201)), { code: 'input' });
+});
+
+test('saved search matches project paths beyond the first page and can continue past an empty batch', async t => {
+  const { adapter, mock } = await setup(t);
+  const rows = Array.from({ length: 252 }, (_, i) => record(`saved-${i}`, 'Chart fix', 'preview', 252 - i));
+  rows[51].cwd = '/plugins/io.github.tcballard.omarchy-markets';
+  rows[251].cwd = rows[51].cwd;
+  mock.saved(rows);
+
+  const first = await adapter.saved(undefined, '  MARK  ');
+  assert.deepEqual(first.data.map(thread => thread.id), ['saved-51']);
+  assert.equal(mock.calls.filter(call => call.method === 'thread/list').length, 5);
+  assert.ok(first.nextCursor);
+  const second = await adapter.saved(first.nextCursor, 'mark');
+  assert.deepEqual(second.data.map(thread => thread.id), ['saved-251']);
+  assert.equal(second.nextCursor, null);
+
+  const emptyBatch = await adapter.saved(undefined, 'missing');
+  assert.deepEqual(emptyBatch, { data: [], nextCursor: '250' });
 });
 
 test('open explicitly resumes one saved thread and deduplicates concurrent opens without overrides', async t => {

@@ -4,7 +4,7 @@ import { access, realpath, stat } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import { homedir } from 'node:os';
 import { Transport } from './transport.js';
-import { PocketError, type Thread, type Page, type Notice, type Submission, type SavedPage, type QuestionTarget, type Entry } from './types.js';
+import { PocketError, type Thread, type Page, type Notice, type Submission, type SavedPage, type QuestionTarget, type Entry, type MessageMatch } from './types.js';
 
 export const sendLimitation = 'Use one device at a time. Use Send for idle messages or follow-ups to the displayed active turn.';
 /** Shared loaded-thread reader; HTTP and browser independent. */
@@ -101,12 +101,53 @@ export class DaemonAdapter extends EventEmitter {
     const trimmed = search?.trim();
     if (trimmed && trimmed.length > 200) throw new PocketError('input', 'Saved-thread search is too long');
     const loaded = new Set(await this.loadedIds());
-    const params: Record<string, unknown> = { cursor: cursor ?? null, limit: 50, sortKey: 'recency_at', sortDirection: 'desc', archived: false, useStateDbOnly: true, modelProviders: [] };
-    if (trimmed) params.searchTerm = trimmed;
-    const page: any = await this.transport.request('thread/list', params);
-    if (!page || !Array.isArray(page.data) || page.data.length > 50 || !this.validCursor(page.nextCursor) || (page.nextCursor !== null && page.nextCursor !== undefined && typeof page.nextCursor !== 'string')) throw new PocketError('incompatible', 'Saved-thread listing unsupported');
-    const data = page.data.map((record: any) => ({ ...this.sanitize(record), loaded: loaded.has(record.id) })).filter((thread: Thread) => !!(thread.name?.trim() || thread.preview?.trim()));
-    return { data, nextCursor: page.nextCursor ?? null };
+    const query = trimmed?.toLowerCase();
+    const data: SavedPage['data'] = [];
+    let nextCursor = cursor ?? null;
+    // Codex's searchTerm omits cwd. Match against bounded metadata pages instead.
+    for (let scanned = 0; scanned < (query ? 5 : 1); scanned++) {
+      const limit = 50 - data.length;
+      const page = await this.savedMetadata(nextCursor, limit);
+      for (const record of page.data) {
+        const thread = this.sanitize(record);
+        if (!thread.name?.trim() && !thread.preview?.trim()) continue;
+        const preview = typeof record.preview === 'string' ? record.preview : '';
+        if (!query || [thread.name ?? '', preview, thread.cwd].some(value => value.toLowerCase().includes(query))) {
+          data.push({ ...thread, loaded: loaded.has(thread.id) });
+        }
+      }
+      nextCursor = page.nextCursor ?? null;
+      if (!nextCursor || data.length === 50) break;
+    }
+    return { data, nextCursor };
+  }
+  private async savedMetadata(cursor: string | null, limit: number, cwd?: string) {
+    const page = await this.transport.request('thread/list', {
+      cursor, limit, sortKey: 'recency_at', sortDirection: 'desc', archived: false,
+      useStateDbOnly: true, modelProviders: [], ...(cwd === undefined ? {} : { cwd }),
+    });
+    if (!page || !Array.isArray(page.data) || page.data.length > limit || !this.validCursor(page.nextCursor) || (page.nextCursor && page.nextCursor === cursor)) throw new PocketError('incompatible', 'Saved-thread listing unsupported');
+    return { data: page.data, nextCursor: (page.nextCursor ?? null) as string | null };
+  }
+  async searchMessages(project: string, query: string, cursor?: string, signal?: AbortSignal): Promise<{ data: MessageMatch[]; nextCursor: string | null }> {
+    if (!project.startsWith('/') || project.length > 4096 || project.includes('\0') || !query.trim() || query.length > 512 || !this.validCursor(cursor)) throw new PocketError('input', 'Choose a project and enter up to 512 characters');
+    const page = await this.savedMetadata(cursor ?? null, 12, project);
+    const loaded = new Set(await this.loadedIds());
+    const data: MessageMatch[] = [];
+    // Restrict the RPCs to this project's saved metadata, even if a daemon ignores cwd.
+    for (const record of page.data) {
+      signal?.throwIfAborted();
+      const thread = this.sanitize(record);
+      if (thread.cwd !== project) continue;
+      const result = await this.transport.request('thread/searchOccurrences', { threadId: thread.id, searchTerm: query, limit: 1 });
+      if (!Array.isArray(result?.data) || result.data.length > 1) throw new PocketError('incompatible', 'Message search unsupported by this daemon');
+      const match = result.data[0];
+      if (!match) continue;
+      const { turnId, itemId, snippet, snippetMatchRange: range } = match;
+      if (!this.validId(turnId) || !this.validId(itemId) || typeof snippet !== 'string' || snippet.length > 2048 || !Number.isInteger(range?.start) || !Number.isInteger(range?.end) || range.start < 0 || range.end <= range.start || range.end > snippet.length) throw new PocketError('incompatible', 'Invalid message search result');
+      data.push({ thread: { ...thread, loaded: loaded.has(thread.id) }, turnId, itemId, snippet, snippetMatchRange: range });
+    }
+    return { data, nextCursor: page.nextCursor };
   }
   private async reconcileOpen(id: string): Promise<Thread | null> {
     try {
@@ -206,13 +247,27 @@ export class DaemonAdapter extends EventEmitter {
     return () => { if (!released) { released = true; const count = (this.leases.get(id) ?? 1) - 1; count ? this.leases.set(id, count) : this.leases.delete(id); } };
     // Retain bounded daemon subscriptions until app shutdown. Never unsubscribe/unload on browser leave.
   }
-  async history(id: string, cursor?: string): Promise<Page & { thread: Thread; sequence: number; blocked: boolean; question: QuestionTarget | null }> {
+  async history(id: string, cursor?: string, target?: QuestionTarget): Promise<Page & { thread: Thread; sequence: number; blocked: boolean; question: QuestionTarget | null }> {
+    if (!this.validCursor(cursor) || (target && (!this.validId(target.turnId) || !this.validId(target.itemId)))) throw new PocketError('input', 'Invalid history position');
     await this.attach(id);
-    const page = await this.transport.request<Page>('thread/items/list', { threadId: id, cursor: cursor ?? null, limit: 50, sortDirection: 'desc' });
-    if (!Array.isArray(page.data) || page.data.length > 50 || page.data.some(e => !e.turnId || !e.item?.id)) throw new PocketError('incompatible', 'Bounded item history unsupported by this daemon');
+    let position: string | { type: 'item'; itemId: string } | null = cursor ?? null;
+    let after: Entry[] = [];
+    const turn = target ? { turnId: target.turnId } : {};
+    if (target && !cursor) {
+      // The daemon's item anchor is exclusive. Start just after the hit so
+      // the descending history page begins with the matching message.
+      const newer = await this.transport.request<Page>('thread/items/list', { threadId: id, ...turn, cursor: { type: 'item', itemId: target.itemId }, limit: 12, sortDirection: 'asc' });
+      if (!Array.isArray(newer.data) || newer.data.length > 12 || newer.data.some(entry => entry.turnId !== target.turnId || !entry.item?.id)) throw new PocketError('incompatible', 'Bounded item history unsupported by this daemon');
+      after = newer.data;
+      const next = newer.data?.[0]?.item?.id;
+      if (next) position = { type: 'item', itemId: next };
+    }
+    const page = await this.transport.request<Page>('thread/items/list', { threadId: id, ...turn, cursor: position, limit: 50 - after.length, sortDirection: 'desc' });
+    if (!Array.isArray(page.data) || page.data.length + after.length > 50 || page.data.some(e => !e.turnId || !e.item?.id || (target && e.turnId !== target.turnId))) throw new PocketError('incompatible', 'Bounded item history unsupported by this daemon');
+    if (target && !cursor && !page.data.some(entry => entry.turnId === target.turnId && entry.item.id === target.itemId)) throw new PocketError('conflict', 'This match is no longer in the conversation');
     // Keep sequence conservative: SSE hydration buffers are reconciled by item IDs.
-    const recent: Page = cursor ? await this.transport.request('thread/items/list', { threadId: id, cursor: null, limit: 50, sortDirection: 'desc' }) : page;
-    const data = [...page.data].reverse().map(entry => {
+    const recent: Page = cursor || target ? await this.transport.request('thread/items/list', { threadId: id, cursor: null, limit: 50, sortDirection: 'desc' }) : page;
+    const data = [...[...page.data].reverse(), ...after].map(entry => {
       if (entry.item.type !== 'imageGeneration') return entry;
       // Keep the activity/status, but don't transfer the tool's embedded image
       // bytes to every browser. Generated-image previews aren't supported here.

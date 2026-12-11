@@ -113,9 +113,16 @@ or load remote image URLs from conversation content.
 
 Add compact Loaded / All views. All lists non-archived saved interactive sessions
 through bounded `thread/list` pages, ordered by conversation recency, across
-providers. Search saved titles server-side and paginate 50 summaries at a time;
+providers. Search saved titles, previews, and project paths server-side using
+bounded metadata pages, and return up to 50 matching summaries at a time;
 never fetch full transcripts or activate conversations while browsing. Hide
 empty startup shells and keep at most 1,000 summaries in browser memory.
+
+Message search uses the same authenticated daemon connection. It searches visible
+saved user and assistant messages within one exact project working directory and
+returns one highlighted occurrence per conversation. Explicitly opening a hit
+uses bounded history anchored at its turn and item. The transcript can then
+return to its latest messages.
 
 Only selecting an unloaded saved row explicitly calls the protected open API.
 Resume by thread ID with excludeTurns only; preserve stored model, instructions,

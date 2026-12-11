@@ -30,7 +30,14 @@
     <section id="picker" hidden aria-label="Conversations">
       <h1 class="sr-only">Conversations</h1>
       <div class="picker-toolbar"><div id="scope" class="scope" role="group" aria-label="Conversation scope"><button id="scope-loaded" type="button" aria-pressed="true">Loaded</button><button id="scope-all" type="button" aria-pressed="false" hidden>All</button></div><button id="new-chat" class="icon-button" type="button" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
-      <div class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><label class="sr-only" for="filter">Filter by title or project</label><input id="filter" type="search" placeholder="Search" autocomplete="off"></div>
+      <div class="picker-search">
+        <div class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><label class="sr-only" for="filter">Filter by title or project</label><input id="filter" type="search" placeholder="Search" autocomplete="off"><input id="message-query" type="search" aria-label="Message text" placeholder="Find text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512" disabled hidden></div>
+        <button id="message-search" type="button" aria-pressed="false" hidden>Search messages</button>
+      </div>
+      <div id="message-projects" class="message-projects" hidden>
+        <select id="message-project" aria-label="Project"><option value="">Choose a project</option></select>
+        <button id="more-projects" type="button" hidden>More projects</button>
+      </div>
       <div id="threads" class="thread-list"></div>
       <button id="more-threads" type="button" hidden>Load more</button>
     </section>
