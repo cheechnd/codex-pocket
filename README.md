@@ -70,8 +70,10 @@ or starts a thread. Tapping an unloaded row explicitly resumes that same thread
 by ID, preserving its saved configuration, then opens its latest history. Nothing
 is sent automatically. Archived sessions remain outside the current UI.
 
-**Search messages** finds literal text in saved user and assistant messages
-within one selected project directory. Results show the first match per
+Tap the search field, then **Search in messages…** and choose a project to
+search saved user and assistant messages. The search field opens ready to type.
+If you already typed a query, selecting the project runs it. **Change** keeps the search text
+while you switch projects. Results show the first match per
 conversation. Open a result to see the matching turn, then use **Go to latest
 message** to return to the current transcript. This uses the local daemon's
 message-search support.

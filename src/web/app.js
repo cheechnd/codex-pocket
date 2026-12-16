@@ -195,7 +195,7 @@ async function status() {
 function titleFor(thread) { return thread.name?.trim() || thread.preview?.trim() || 'Untitled conversation'; }
 function updateHistoryCapability() {
   $('scope-all').hidden = !canBrowseHistory;
-  $('message-search').hidden = !canBrowseHistory;
+  $('message-search').hidden = !canBrowseHistory || searchingMessages;
   if (!canBrowseHistory && searchingMessages) toggleMessageSearch(false);
   if (!canBrowseHistory && pickerScope === 'all') setPickerScope('loaded');
 }
@@ -259,54 +259,77 @@ function renderThreads() {
   if (!shown.length && !pickerLoading && !searchingOlder) { const empty = document.createElement('p'); empty.className = 'list-empty'; empty.textContent = $('filter').value.trim() ? 'No results' : 'No conversations'; $('threads').append(empty); }
 }
 
-function toggleMessageSearch(enabled) {
-  searchingMessages = enabled; ++openIntent;
-  $('message-search').setAttribute('aria-pressed', String(enabled));
-  $('scope-loaded').setAttribute('aria-pressed', String(!enabled && pickerScope === 'loaded'));
-  $('scope-all').setAttribute('aria-pressed', String(!enabled && pickerScope === 'all'));
-  $('filter').hidden = enabled;
-  $('message-query').hidden = !enabled;
-  $('message-projects').hidden = !enabled;
-  if (enabled && projectCursor === undefined) void loadMessageProjects();
-  if (!enabled) {
-    stopMessageSearch();
-    $('error').textContent = '';
-  } else if ($('message-project').value && $('message-query').value.trim() && !messageResults.length) {
-    void findMessages();
+function projectChoice(path, choose) {
+  const button = document.createElement('button'); button.type = 'button'; button.className = 'project-choice';
+  button.append(icon('folder'));
+  const name = document.createElement('strong'); name.textContent = path.split('/').filter(Boolean).at(-1) || path;
+  const location = document.createElement('span'); location.textContent = path;
+  const info = document.createElement('span'); info.append(name, location); button.append(info, icon('chevron')); button.onclick = () => choose(path);
+  return button;
+}
+function showSearchControls() {
+  const choosing = searchingMessages && !$('message-project').value;
+  $('message-projects').hidden = !choosing;
+  $('message-project').hidden = !searchingMessages || choosing;
+  $('picker-search').hidden = choosing;
+  $('threads').hidden = choosing;
+  $('picker-toolbar').hidden = searchingMessages;
+  $('search-back').hidden = !searchingMessages;
+  $('message-search').hidden = !canBrowseHistory || searchingMessages;
+  $('filter').hidden = searchingMessages;
+  $('message-query').hidden = !searchingMessages;
+  if (choosing) {
+    const query = $('message-query').value;
+    $('project-heading').textContent = query.trim() ? `Search “${query}” in…` : 'Search messages in…';
+    if (projectCursor === undefined) void loadMessageProjects();
   }
-  renderThreads();
+}
+function chooseSearchProject(path) {
+  const button = $('message-project');
+  const previous = button.value;
+  button.value = button.title = path;
+  button.querySelector('span').textContent = projectName({ cwd: path });
+  showSearchControls();
+  updateMessageSearch();
+  if (path && !$('message-query').value.trim()) $('message-query').focus();
+  else if (!path) Array.from($('project-list').children).find(row => row.value === previous)?.focus();
+}
+function toggleMessageSearch(enabled) {
+  searchingMessages = enabled;
+  $('message-project').value = '';
+  $('message-query').value = enabled ? $('filter').value : '';
+  showSearchControls();
+  updateMessageSearch();
+  if (enabled) $('project-heading').focus();
 }
 async function loadMessageProjects() {
   if (projectRequest || projectCursor === null) return;
   const request = projectRequest = new AbortController();
-  $('more-projects').disabled = true;
+  const more = $('more-projects'), list = $('project-list');
+  more.hidden = true;
+  $('project-status').textContent = 'Loading projects…';
   try {
     const page = await api(`/api/saved-threads${projectCursor ? `?cursor=${encodeURIComponent(projectCursor)}` : ''}`, { signal: request.signal });
     if (request !== projectRequest) return;
-    const select = $('message-project');
-    const paths = new Set(Array.from(select.options, option => option.value));
-    for (const thread of page.data) {
-      if (!thread.cwd?.startsWith('/') || paths.has(thread.cwd)) continue;
-      paths.add(thread.cwd);
-      select.add(new Option(projectName(thread), thread.cwd));
-    }
-    const names = new Map();
-    for (const option of [...select.options].slice(1)) {
-      const name = projectName({ cwd: option.value });
-      names.set(name, (names.get(name) ?? 0) + 1);
-    }
-    for (const option of [...select.options].slice(1)) {
-      const name = projectName({ cwd: option.value });
-      option.textContent = names.get(name) > 1 ? `${name} · ${option.value}` : name;
+    const paths = new Set(Array.from(list.children, button => button.value));
+    for (const { cwd } of page.data) {
+      if (!cwd?.startsWith('/') || paths.has(cwd)) continue;
+      paths.add(cwd);
+      const button = projectChoice(cwd, chooseSearchProject);
+      button.value = cwd;
+      list.append(button);
     }
     projectCursor = page.nextCursor;
-  } catch (err) { if (request === projectRequest && searchingMessages) error(err); }
-  finally {
-    if (request === projectRequest) {
-      projectRequest = undefined;
-      $('more-projects').disabled = false;
-      $('more-projects').hidden = projectCursor === null;
-    }
+    more.textContent = 'Show more projects';
+    more.hidden = projectCursor === null;
+    $('project-status').textContent = !paths.size && !projectCursor ? 'No saved projects' : '';
+  } catch {
+    if (request !== projectRequest) return;
+    $('project-status').textContent = 'Couldn’t load projects.';
+    more.textContent = 'Retry';
+    more.hidden = false;
+  } finally {
+    if (request === projectRequest) projectRequest = undefined;
   }
 }
 function stopMessageSearch() {
@@ -317,7 +340,6 @@ function updateMessageSearch() {
   stopMessageSearch(); ++openIntent; messageResults = []; messageCursor = null; messageSearchFailed = false;
   $('error').textContent = '';
   const project = $('message-project').value;
-  $('message-query').disabled = !project;
   if (project && $('message-query').value.trim()) messageTimer = setTimeout(() => { messageTimer = undefined; void findMessages(); }, 250);
   renderThreads();
 }
@@ -404,14 +426,7 @@ async function loadNewSessionOptions() {
     const options = await api('/api/new-session/options');
     const paths = [...new Set((Array.isArray(options.directories) ? options.directories : []).filter(path => typeof path === 'string' && path.startsWith('/')))].slice(0, 100);
     newSessionParent = options.defaultParent ?? paths[0] ?? '';
-    $('new-session-directories').replaceChildren(...paths.map(path => {
-      const button = document.createElement('button'); button.type = 'button'; button.className = 'project-choice';
-      button.append(icon('folder'));
-      const name = document.createElement('strong'); name.textContent = path.split('/').filter(Boolean).at(-1) || path;
-      const location = document.createElement('span'); location.textContent = path;
-      const info = document.createElement('span'); info.append(name, location); button.append(info, icon('chevron')); button.onclick = () => chooseNewSession(path);
-      return button;
-    }));
+    $('new-session-directories').replaceChildren(...paths.map(path => projectChoice(path, chooseNewSession)));
     $('new-session-empty').hidden = paths.length > 0;
     $('new-session-empty').textContent = 'No recent folders. Choose another folder or create a project.';
     if (!pendingCreation && !newSessionEditor && !newSessionChosen && !$('new-session-directory').value) $('new-session-directory').value = newSessionParent;
@@ -991,8 +1006,24 @@ $('new-session-retry').onclick = () => {
   updateNewSessionForm(); $('new-session-form').requestSubmit($('new-session-start'));
 };
 $('scope-loaded').onclick = () => setPickerScope('loaded'); $('scope-all').onclick = () => setPickerScope('all'); $('filter').oninput = event => setPickerQuery(event.target.value); $('more-threads').onclick = () => { if (searchingMessages) void findMessages(); else if (!pickerLoading) void loadPicker({ append: true }); }; $('older').onclick = () => { historyFailed = false; void hydrate(true); };
-$('message-search').onclick = () => toggleMessageSearch(!searchingMessages);
-$('message-project').onchange = $('message-query').oninput = updateMessageSearch;
+$('search-back').prepend(icon('chevron'));
+$('search-back').onclick = () => toggleMessageSearch(false);
+// Blur fires before click. Collapsing the action then moves the row under the pointer.
+$('filter').onfocus = () => $('picker-search').classList.add('search-active');
+$('message-search').onclick = () => toggleMessageSearch(true);
+$('message-project').prepend(icon('folder'));
+$('message-project').onclick = () => chooseSearchProject('');
+$('message-query').oninput = updateMessageSearch;
+$('message-query').onkeydown = event => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  if (!event.currentTarget.value.trim()) return;
+  if (messageTimer || messageSearchFailed) {
+    clearTimeout(messageTimer); messageTimer = undefined;
+    void findMessages();
+  }
+  event.currentTarget.blur();
+};
 $('more-projects').onclick = () => { void loadMessageProjects(); };
 $('new-content').onclick = () => {
   if (historyTarget) { $('error').textContent = ''; select(selected, true); return; }
@@ -1039,8 +1070,9 @@ function showPairing() {
   toggleMessageSearch(false); messageResults = []; messageCursor = null; messageSearchFailed = false; historyTarget = undefined;
   projectRequest?.abort(); projectRequest = undefined; projectCursor = undefined;
   $('message-search').hidden = true; $('more-projects').hidden = true;
-  $('message-project').options.length = 1; $('message-project').value = '';
-  $('message-query').value = ''; $('message-query').disabled = true;
+  $('project-list').replaceChildren();
+  $('message-project').title = $('message-project').value = $('message-project').querySelector('span').textContent = '';
+  $('message-query').value = '';
   attachments.clear(); attachmentRestore = undefined; void purgeSavedImages().catch(() => {}); canAttachImages = false; canBrowseHistory = false; pickerScope = 'loaded'; pickerCursor = null; pickerQuery = ''; opening.clear(); preparationEpoch++;
   pendingCreation = undefined; persistPendingCreation();
   $('draft').value = ''; $('threads').replaceChildren(); $('transcript').replaceChildren(); $('scope-all').hidden = true; $('scope-loaded').setAttribute('aria-pressed', 'true'); $('scope-all').setAttribute('aria-pressed', 'false');
@@ -1179,6 +1211,7 @@ document.addEventListener('pointerdown', event => {
   if ($('settings').open && !$('settings').contains(event.target)) event.preventDefault();
 }, true);
 document.addEventListener('click', event => {
+  if (!$('picker-search').contains(event.target)) $('picker-search').classList.remove('search-active');
   if (!$('settings').open || $('settings').contains(event.target)) return;
   $('settings').open = false;
   event.preventDefault(); event.stopImmediatePropagation();

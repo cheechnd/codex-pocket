@@ -24,9 +24,12 @@ test('message search finds a literal in saved code and user text only within the
     await setup(page);
     await page.unroute('**/api/threads/*/history*');
     await page.unroute('**/api/threads/*/events');
-    await page.getByRole('button', { name: 'Search messages', exact: true }).click();
-    await page.getByLabel('Project', { exact: true }).selectOption('/scratch/charting');
-    await page.getByLabel('Message text').fill('parseerror: fit(x[0]) failed!');
+    await page.getByLabel('Filter by title or project').fill('parseerror: fit(x[0]) failed!');
+    await page.getByRole('button', { name: 'Search in messages…' }).click();
+    await expect(page.getByLabel('Message text')).toBeHidden();
+    await expect(page.locator('#project-heading')).toContainText('parseerror: fit(x[0]) failed!');
+    await page.getByRole('button', { name: /charting .*charting/ }).click();
+    await expect(page.getByLabel('Message text')).not.toBeFocused();
     const hit = page.getByRole('button', { name: /Compare chart colors/ });
     await expect(hit.locator('mark')).toHaveText('ParseError: fit(x[0]) failed!');
     await expect(page.getByRole('button', { name: /Check the legend/ }).locator('mark')).toHaveText('ParseError: fit(x[0]) failed!');
@@ -40,14 +43,64 @@ test('message search finds a literal in saved code and user text only within the
     await expect(page.getByText('Recent answer 59', { exact: true })).toBeInViewport();
     await page.getByRole('button', { name: '← Conversations', exact: true }).click();
     await expect(hit).toBeVisible();
-    await page.getByLabel('Project', { exact: true }).selectOption('/scratch/weather');
+    await page.getByRole('button', { name: /charting Change/ }).click();
+    await page.getByRole('button', { name: /weather .*weather/ }).click();
     await expect(page.getByRole('button', { name: /Another project fixture/ }).locator('mark')).toHaveText('ParseError: fit(x[0]) failed!');
     await expect(hit).toHaveCount(0);
-    await page.getByRole('button', { name: 'Search messages', exact: true }).click();
-    await expect(page.getByLabel('Filter by title or project')).toBeVisible();
+    await page.locator('#search-back').click();
+    await expect(page.getByLabel('Filter by title or project')).toHaveValue('parseerror: fit(x[0]) failed!');
   } finally {
     await request.get(`${control}/restore-message-search-fixture`);
   }
+});
+
+test.describe('Touch message search', () => {
+  test.use({ hasTouch: true });
+  test('choose a project first and submit Astra once with the keyboard', async ({ page }) => {
+    await setup(page);
+    const searches: unknown[] = [];
+    await page.route('**/api/saved-threads*', route => route.fulfill({ json: { data: [loaded], nextCursor: null } }));
+    await page.route('**/api/message-search', route => {
+      searches.push(route.request().postDataJSON());
+      return route.fulfill({ json: { data: [{ thread: loaded, snippet: 'Try Astra', snippetMatchRange: { start: 4, end: 9 } }], nextCursor: 'older' } });
+    });
+    await page.locator('#filter').tap();
+    await page.getByRole('button', { name: 'Search in messages…' }).tap();
+    await expect(page.getByRole('searchbox')).toHaveCount(0);
+    await page.locator('#project-list button').tap();
+    const input = page.getByLabel('Message text');
+    await expect(input).toBeFocused();
+    await page.keyboard.type('Astra');
+    await page.keyboard.press('Enter');
+    await expect(input).not.toBeFocused();
+    await expect(page.locator('#threads mark')).toHaveText('Astra');
+    await input.tap();
+    await page.keyboard.press('Enter');
+    await page.locator('#message-project').tap();
+    await expect(page.getByRole('searchbox')).toHaveCount(0);
+    await expect(page.locator('#project-heading')).toContainText('Astra');
+    expect(searches).toEqual([{ project: loaded.cwd, query: 'Astra', cursor: null }]);
+  });
+});
+
+test('Message search lets you retry and browse older projects before typing', async ({ page }) => {
+  await setup(page);
+  let failed = false;
+  await page.route('**/api/saved-threads*', route => {
+    if (!failed) { failed = true; return route.abort(); }
+    const older = new URL(route.request().url()).searchParams.has('cursor');
+    return route.fulfill({ json: { data: [loaded, ...(older ? [saved('older', 'Earlier')] : [])], nextCursor: older ? null : 'next' } });
+  });
+  await page.locator('#filter').focus();
+  await page.getByRole('button', { name: 'Search in messages…' }).click();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await page.getByRole('button', { name: 'Show more projects' }).click();
+  await expect(page.locator('#project-list button')).toHaveCount(2);
+  await page.getByRole('button', { name: /older .*older/ }).click();
+  await expect(page.getByPlaceholder('Search messages')).toBeFocused();
+  await page.locator('#search-back').click();
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(page.getByPlaceholder('Search conversations')).toBeVisible();
 });
 
 test('All paginates, appends without duplicate IDs, and searching resets the cursor', async ({ page }) => {
