@@ -566,7 +566,7 @@ function imageParts(item) {
   return (item.content ?? []).filter(part => part?.type === 'image' || part?.type === 'localImage').map(part => ({ url: safeAttachmentUrl(part.url), width: part.width, height: part.height, placeholder: part.type === 'localImage' || !safeAttachmentUrl(part.url) }));
 }
 function renderImages(parts, bubble) {
-  for (const part of parts) {
+  for (const [index, part] of parts.entries()) {
     if (!part.url) { const placeholder = document.createElement('span'); placeholder.className = 'image-placeholder'; placeholder.textContent = 'Image'; bubble.append(placeholder); continue; }
     const image = document.createElement('img'); image.className = 'message-image'; image.src = part.url; image.alt = 'Attached image'; image.loading = 'lazy';
     if ([part.width, part.height].every(size => Number.isInteger(size) && size > 0 && size <= 4096)) {
@@ -574,7 +574,12 @@ function renderImages(parts, bubble) {
       image.style.width = `${Math.min(part.width, 320, 320 * part.width / part.height)}px`;
       image.style.aspectRatio = `${part.width} / ${part.height}`;
     }
-    const link = document.createElement('a'); link.className = 'message-image-link'; link.href = part.url; link.target = '_blank'; link.rel = 'noopener'; link.append(image); bubble.append(link);
+    const open = document.createElement('button'); open.type = 'button'; open.className = 'message-image-open';
+    const name = parts.length > 1 ? `Image ${index + 1} of ${parts.length}` : '';
+    open.setAttribute('aria-label', name ? `Preview image ${index + 1} of ${parts.length}` : 'Preview image');
+    open.setAttribute('aria-haspopup', 'dialog');
+    open.onclick = event => openAttachmentPreview(event, part.url, name);
+    open.append(image); bubble.append(open);
   }
 }
 function atBottom() { return scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2; }
@@ -785,13 +790,15 @@ function updateComposer() {
   renderAttachments();
 }
 let attachmentPreview;
-function openAttachmentPreview(image, pointer = false) {
+function openAttachmentPreview(event, src, name) {
   if (!selected) return;
-  attachmentPreview = { threadId: selected.id, imageId: image.id };
-  $('attachment-preview').dataset.pointer = String(pointer);
-  $('attachment-preview-name').textContent = image.name;
-  $('attachment-preview-image').alt = image.name;
-  $('attachment-preview-image').src = image.dataUrl;
+  const trigger = event.currentTarget;
+  attachmentPreview = { threadId: selected.id, trigger, draftId: trigger.dataset.imageId };
+  $('attachment-preview').dataset.pointer = String(event.detail > 0);
+  $('attachment-preview-name').textContent = name;
+  $('attachment-preview-name').hidden = !name;
+  $('attachment-preview-image').alt = name || 'Attached image';
+  $('attachment-preview-image').src = src;
   if (!$('attachment-preview').open) $('attachment-preview').showModal();
 }
 $('attachment-preview-close').onclick = () => $('attachment-preview').close();
@@ -801,20 +808,22 @@ $('attachment-preview').addEventListener('close', () => {
   const previous = attachmentPreview; attachmentPreview = undefined;
   $('attachment-preview-image').removeAttribute('src');
   $('attachment-preview-image').alt = ''; $('attachment-preview-name').textContent = '';
-  if (selected?.id === previous?.threadId) {
-    [...$('attachments').querySelectorAll('.attachment-open')].find(button => button.dataset.imageId === previous.imageId)?.focus({ preventScroll: true });
-  }
+  if (!previous || selected?.id !== previous.threadId) return;
+  const trigger = previous.draftId
+    ? [...$('attachments').querySelectorAll('.attachment-open')].find(button => button.dataset.imageId === previous.draftId)
+    : previous.trigger;
+  trigger?.focus({ preventScroll: true });
 });
 function renderAttachments() {
   const tray = $('attachments'); tray.replaceChildren();
   const current = selected ? attachments.get(selected.id) ?? [] : [];
-  if ($('attachment-preview').open && (attachmentPreview?.threadId !== selected?.id || !current.some(image => image.id === attachmentPreview?.imageId))) $('attachment-preview').close();
+  if ($('attachment-preview').open && (attachmentPreview?.threadId !== selected?.id || (attachmentPreview?.draftId && !current.some(image => image.id === attachmentPreview.draftId)))) $('attachment-preview').close();
   for (const image of current) {
     const figure = document.createElement('figure'); figure.className = 'attachment';
     const open = document.createElement('button'); open.type = 'button'; open.className = 'attachment-open'; open.dataset.imageId = image.id;
     open.setAttribute('aria-label', `Preview image ${image.name}`); open.setAttribute('aria-haspopup', 'dialog');
     const preview = document.createElement('img'); preview.src = image.dataUrl; preview.alt = image.name; preview.loading = 'lazy'; open.append(preview);
-    open.onclick = event => openAttachmentPreview(image, event.detail > 0); figure.append(open);
+    open.onclick = event => openAttachmentPreview(event, image.dataUrl, image.name); figure.append(open);
     const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'attachment-remove'; remove.setAttribute('aria-label', `Remove image ${image.name}`); remove.title = `Remove ${image.name}`; remove.textContent = '×';
     remove.onclick = () => { const next = (attachments.get(selected.id) ?? []).filter(entry => entry.id !== image.id); const threadId = selected.id; if (next.length) attachments.set(threadId, next); else attachments.delete(threadId); void saveImages(threadId).catch(imageStorageError); renderAttachments(); updateComposer(); };
     figure.append(remove); tray.append(figure);

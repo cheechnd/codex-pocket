@@ -102,6 +102,48 @@ test('image-only file picker sends an exact image payload and text+image paste d
   expect(isolated.requests[1].body.clientSubmissionId).toEqual(expect.any(String));
 });
 
+test.describe('Sent image preview', () => {
+  test.use({ hasTouch: true });
+  for (const width of [390, 1024]) test(`returns to the same message at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme: width === 390 ? 'dark' : 'light' });
+    const isolated = await installIsolatedRoutes(page);
+    const urls = ['a', 'b'].map(id => '/api/attachments/' + id.repeat(64));
+    const screenshot = await sharp(Buffer.from('<svg width="400" height="800" xmlns="http://www.w3.org/2000/svg"><rect width="400" height="800" fill="#6681ad"/><rect x="15" y="60" width="370" height="700" rx="15" fill="#f5f5f7"/></svg>')).png().toBuffer();
+    await page.route('**/api/attachments/*', route => route.fulfill({ contentType: 'image/png', body: screenshot }));
+    const data = [
+      entry(1, { type: 'userMessage', content: urls.map(url => ({ type: 'image', url, width: 400, height: 800 })) }),
+      ...Array.from({ length: 20 }, (_, i) => entry(i + 2, { type: 'agentMessage', text: `Reply ${i}` })),
+    ];
+    await page.route('**/api/threads/*/history*', route => route.fulfill({ json: history(threads[0].id, data) }));
+    await pair(page, request); await openThread(page, 'Image thread one', 'Reply 19');
+    await page.locator('#draft').fill('Keep this draft');
+    const second = page.getByRole('button', { name: 'Preview image 2 of 2' });
+    await page.locator('#draft').blur();
+    await page.locator('#message-scroll').dispatchEvent('touchstart');
+    await second.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    const position = await second.boundingBox();
+    const dialog = page.getByRole('dialog', { name: 'Attachment preview' });
+    const url = page.url();
+    await second.tap();
+    await expect(dialog.getByRole('img')).toHaveAttribute('src', new URL(urls[1], url).href);
+    await expect(dialog.getByRole('img')).toHaveJSProperty('naturalHeight', 800);
+    expect(page.context().pages()).toHaveLength(1);
+    await page.screenshot({ path: `.local/sent-preview-${width}.png` });
+    await dialog.getByRole('button', { name: 'Close' }).tap();
+    await expect(dialog).toBeHidden();
+    await expect(second).toBeFocused();
+    expect(await second.boundingBox()).toEqual(position);
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(url);
+    await expect(page.locator('#draft')).toHaveValue('Keep this draft');
+    expect(isolated.requests).toHaveLength(0);
+  });
+});
+
 for (const width of [390, 1024]) test(`draft screenshots open uncropped previews and close without sending or losing drafts at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 844 });
   await page.emulateMedia({ colorScheme: width === 1024 ? 'dark' : 'light' });
