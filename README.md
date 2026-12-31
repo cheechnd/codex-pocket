@@ -53,7 +53,10 @@ slate-blue sent-message bubbles, plain-text replies, and system light/dark color
 composer stays below a separately scrolling transcript. History is rendered as
 safe Markdown (bold, lists, links, quotes, tables and code) with copy controls. Raw HTML is displayed as text and Markdown image URLs never load automatically. Unpairing is in Settings. SSE signals trigger throttled authoritative history reads,
 including during generation, so partial and completed representations are merged
-by turn/item ID without appending overlapping deltas. Text drafts are saved per conversation in localStorage and survive refreshes
+by turn/item ID without appending overlapping deltas.
+
+**Draft** beside a conversation title means you have unsent text or screenshots
+on this device. Text drafts are saved per conversation in localStorage and survive refreshes
 and closing/reopening the app in the same browser. Confirmed sends clear only their captured text; newer
 edits are preserved. Unpairing clears saved drafts. Screenshot drafts are saved per conversation in
 IndexedDB on this device and restored after refresh or reopening. Confirmed sends
@@ -135,8 +138,7 @@ to the same spot in the conversation and preserves your draft. Remove an attachm
 accompanying text. Up to four images are supported. Images are resized to at most 4096 pixels per edge;
 prepared images are limited to 8 MiB each and 20 MiB total. A source file may be
 up to 20 MiB and must be decodable by the browser (PNG/JPEG screenshots work).
-Text drafts survive refreshes and app restarts; unsent images stay in memory
-per conversation and disappear on refresh. An unknown send remains locked until its outcome is reconciled.
+An unknown send remains locked until its outcome is reconciled.
 
 The server validates/decodes images with Sharp, strips metadata and stores them
 privately in `.local/attachments/` (0700 directory, 0600 files). It sends app-owned

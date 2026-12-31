@@ -296,6 +296,64 @@ test('unknown image send preserves the draft and does not blindly resend; unsafe
   expect(await page.evaluate(() => performance.getEntriesByType('resource').some(entry => entry.name.includes('unsafe.example.invalid')))).toBe(false);
 });
 
+const draftLabel = (page: Page, id: string) => page.locator(`[data-thread-id="${id}"] .thread-top`).getByText('Draft', { exact: true });
+
+test('draft label follows text and images in place across projects and reload without reading image bytes', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1024, height: 844 });
+  await page.addInitScript(() => {
+    const reads: string[] = [];
+    Object.assign(window, { draftReads: reads });
+    for (const method of ['get', 'getAll'] as const) {
+      const original = IDBObjectStore.prototype[method];
+      Object.defineProperty(IDBObjectStore.prototype, method, { value(this: IDBObjectStore, ...args: unknown[]) {
+        if (this.name === 'drafts') reads.push(String(args[0] ?? 'all'));
+        return Reflect.apply(original, this, args);
+      } });
+    }
+  });
+  await installIsolatedRoutes(page);
+  await page.route('**/api/threads', route => route.fulfill({ json: [
+    { ...threads[0], status: { type: 'active', activeFlags: [] } }, { ...threads[1], cwd: '/scratch/other' },
+  ] }));
+  await pair(page, request);
+  const first = draftLabel(page, threads[0].id), second = draftLabel(page, threads[1].id);
+  const rows = page.locator('#threads .thread');
+  const times = await rows.locator('time').allTextContents();
+  await openThread(page);
+  const input = page.locator('#draft');
+  await input.fill('  \n ');
+  await expect(first).toHaveCount(0);
+  await input.fill('unfinished');
+  await expect(first).toBeVisible();
+  await expect(rows.first().locator('.thread-state')).toBeVisible();
+  await input.fill('  ');
+  await expect(first).toHaveCount(0);
+  await page.locator('#image-input').setInputFiles({ name: 'only.png', mimeType: 'image/png', buffer: png1x1 });
+  await expect(first).toBeVisible();
+  await input.fill('combined');
+  await expect(first).toHaveCount(1);
+  await input.clear();
+  await expect(first).toBeVisible();
+  await openThread(page, 'Image thread two');
+  await input.fill('another project');
+  await expect(second).toBeVisible();
+  await page.reload();
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+  await expect(rows.locator('strong')).toHaveText(threads.map(t => t.name));
+  await expect(rows.locator('time')).toHaveText(times);
+  const reads = () => page.evaluate(() => (window as any).draftReads);
+  expect(await reads()).toEqual([]);
+  await openThread(page, 'Image thread two');
+  await input.clear();
+  await expect(second).toHaveCount(0);
+  expect(await reads()).toEqual([]);
+  await openThread(page);
+  await page.getByRole('button', { name: 'Remove image only.png' }).click();
+  await expect(first).toHaveCount(0);
+  expect(await reads()).toEqual([threads[0].id]);
+});
+
 test('rejected image send keeps its draft; acceptance after navigation clears only the captured conversation', async ({ page, request }) => {
   const isolated = await installIsolatedRoutes(page); await pair(page, request); await openThread(page);
   await page.locator('#draft').fill('original exact text');
@@ -304,6 +362,7 @@ test('rejected image send keeps its draft; acceptance after navigation clears on
   await page.route('**/api/threads/*/messages', route => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'input', message: 'Synthetic rejection' }) }));
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.locator('#submission-status')).toHaveText('Synthetic rejection');
+  await expect(draftLabel(page, threads[0].id)).toHaveCount(1);
   await expect(page.locator('#draft')).toHaveValue('original exact text');
   await expect(page.locator('#attachments img')).toHaveCount(1);
   let release!: () => void;
@@ -320,6 +379,8 @@ test('rejected image send keeps its draft; acceptance after navigation clears on
   await page.locator('#image-input').setInputFiles({ name: 'second.png', mimeType: 'image/png', buffer: png1x1 });
   await expect(page.locator('#attachments img')).toHaveCount(1);
   release();
+  await expect(draftLabel(page, threads[0].id)).toHaveCount(0);
+  await expect(draftLabel(page, threads[1].id)).toHaveCount(1);
   await expect(page.locator('#draft')).toHaveValue('second thread draft');
   await expect(page.getByRole('button', { name: 'Remove image second.png', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '← Conversations' }).click(); await openThread(page);
@@ -385,12 +446,14 @@ test('screenshots survive closing and reopening the browser profile without send
   const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
   const profile = await mkdtemp(join(tmpdir(), 'pocket-image-drafts-'));
   let context: Awaited<ReturnType<typeof playwright.chromium.launchPersistentContext>> | undefined;
-  const launch = async () => {
+  const launch = async (reopening = false) => {
     context = await playwright.chromium.launchPersistentContext(profile, { headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
     const page = context.pages()[0];
     await page.route('**/api/session', route => route.fulfill({ json: { authenticated: true } }));
     const isolated = await installIsolatedRoutes(page);
-    await page.goto('http://127.0.0.1:44318/'); await openThread(page);
+    await page.goto('http://127.0.0.1:44318/');
+    if (reopening) await expect(draftLabel(page, threads[0].id)).toBeVisible();
+    await openThread(page);
     return { page, isolated };
   };
   try {
@@ -399,7 +462,7 @@ test('screenshots survive closing and reopening the browser profile without send
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
     const before = await savedImages(page);
     await context!.close();
-    const reopened = await launch(); page = reopened.page;
+    const reopened = await launch(true); page = reopened.page;
     await expect(page.getByRole('button', { name: 'Preview image reopen.png', exact: true })).toBeVisible();
     expect(await savedImages(page)).toEqual(before);
     expect(reopened.isolated.requests).toHaveLength(0);

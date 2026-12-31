@@ -1,5 +1,5 @@
 import { renderMarkdown } from './markdown.js';
-import { loadAttachmentDrafts, saveAttachmentDrafts, clearAttachmentDrafts } from './attachment-drafts.js';
+import { attachmentDraftIds, loadAttachmentDraft, saveAttachmentDrafts, clearAttachmentDrafts } from './attachment-drafts.js';
 const $ = id => document.getElementById(id);
 let selected, source, epoch = 0, cursor, busy = false, dirty = false, timer, threads = [];
 let pickerScope = 'loaded', pickerCursor = null, pickerLoading = false, pickerGeneration = 0, pickerTimer, pickerQuery = '';
@@ -55,7 +55,23 @@ function persistDrafts() {
     else localStorage.removeItem(draftStorageKey);
   } catch { /* Storage denial/quota must not prevent editing or sending. */ }
 }
-function setDraft(threadId, text) { drafts.set(threadId, text); persistDrafts(); }
+function hasDraft(threadId) {
+  return attachments.has(threadId) || Boolean(drafts.get(threadId)?.trim());
+}
+function updateDraftLabel(threadId, top = $('threads').querySelector(`[data-thread-id="${CSS.escape(threadId)}"] .thread-top`)) {
+  if (!top) return;
+  const label = top.querySelector('.thread-draft');
+  if (!hasDraft(threadId)) { label?.remove(); return; }
+  if (label) return;
+  const draft = document.createElement('span');
+  draft.className = 'thread-draft'; draft.textContent = 'Draft';
+  top.querySelector('time').before(draft);
+}
+function setDraft(threadId, text) {
+  const before = hasDraft(threadId);
+  drafts.set(threadId, text); persistDrafts();
+  if (before !== hasDraft(threadId)) updateDraftLabel(threadId);
+}
 let connected = false, ready = false, authenticated = false;
 let canAttachImages = false, canBrowseHistory = false, preparationCount = 0, preparationEpoch = 0;
 const MAX_IMAGES = 4, MAX_SOURCE_BYTES = 20 * 1024 * 1024, MAX_DECODED_BYTES = 8 * 1024 * 1024, MAX_TOTAL_DECODED_BYTES = 20 * 1024 * 1024, MAX_EDGE = 4096;
@@ -68,6 +84,7 @@ function purgeSavedImages() {
   return clearAttachmentDrafts().then(() => { try { localStorage.removeItem(imagePurgeKey); } catch {} });
 }
 function saveImages(threadId) {
+  updateDraftLabel(threadId);
   const images = (attachments.get(threadId) ?? []).map(({ id, name, dataUrl, decoded }) => ({ id, name, dataUrl, decoded }));
   return saveAttachmentDrafts(threadId, images);
 }
@@ -78,22 +95,40 @@ function restoreImages() {
   attachmentRestore = (async () => {
     let purge = false; try { purge = localStorage.getItem(imagePurgeKey) === '1'; } catch {}
     if (purge) await purgeSavedImages();
-    return loadAttachmentDrafts();
-  })().then(rows => {
+    const ids = await attachmentDraftIds();
     if (!authenticated || run !== preparationEpoch) return;
-    for (const row of rows.slice(0, 32)) {
-      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(row?.threadId ?? '') || !Array.isArray(row.images)) continue;
-      let total = 0;
-      const images = row.images.slice(0, MAX_IMAGES).filter(image => {
-        if (typeof image?.id !== 'string' || typeof image.name !== 'string' || typeof image.dataUrl !== 'string' || image.dataUrl.length > MAX_DECODED_BYTES * 1.34 + 100 || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(image.dataUrl)) return false;
-        image.decoded = Math.floor((image.dataUrl.length - image.dataUrl.indexOf(',') - 1) * 3 / 4);
-        total += image.decoded;
-        return image.decoded <= MAX_DECODED_BYTES && total <= MAX_TOTAL_DECODED_BYTES;
-      });
-      if (images.length) attachments.set(row.threadId, images);
+    // null reserves a saved draft until its images are needed by the composer
+    // or by reconciliation, which must preserve images added after submission.
+    for (const id of ids) {
+      if (typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id)) attachments.set(id, null);
     }
-  }).catch(() => { if (authenticated && run === preparationEpoch) imageStorageError(); });
+    for (const [id, pending] of submissions) {
+      if (pending.imageIds?.length) await restoreThreadImages(id);
+    }
+  })().catch(() => { if (authenticated && run === preparationEpoch) imageStorageError(); });
   return attachmentRestore;
+}
+async function restoreThreadImages(threadId) {
+  if (attachments.get(threadId) !== null) return;
+  const run = preparationEpoch;
+  try {
+    const row = await loadAttachmentDraft(threadId);
+    if (run !== preparationEpoch || attachments.get(threadId) !== null) return;
+    const saved = Array.isArray(row?.images) ? row.images : [];
+    let total = 0;
+    const images = saved.slice(0, MAX_IMAGES).filter(image => {
+      if (typeof image?.id !== 'string' || typeof image.name !== 'string' || typeof image.dataUrl !== 'string' || image.dataUrl.length > MAX_DECODED_BYTES * 1.34 + 100 || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(image.dataUrl)) return false;
+      image.decoded = Math.floor((image.dataUrl.length - image.dataUrl.indexOf(',') - 1) * 3 / 4);
+      total += image.decoded;
+      return image.decoded <= MAX_DECODED_BYTES && total <= MAX_TOTAL_DECODED_BYTES;
+    });
+    if (images.length) attachments.set(threadId, images);
+    else attachments.delete(threadId);
+    updateDraftLabel(threadId);
+    if (selected?.id === threadId) updateComposer();
+  } catch {
+    if (run === preparationEpoch) error('Couldn’t load saved images. Reopen the conversation to retry.');
+  }
 }
 const checking = new Set();
 let initialTranscript = true, followLatest = true, bottomFrame, previousScrollTop = 0, viewportFollowLock = false, readerAnchor;
@@ -220,6 +255,7 @@ function renderThreads() {
     const time = document.createElement('time'); time.textContent = timeLabel(recency);
     if (recency) { time.dateTime = new Date(recency * 1000).toISOString(); time.title = new Date(recency * 1000).toLocaleString(); }
     top.append(title, time);
+    updateDraftLabel(thread.id, top);
     const project = document.createElement('small'); project.textContent = projectName(thread);
     if (result.snippet !== undefined) {
       const { start, end } = result.snippetMatchRange;
@@ -759,6 +795,7 @@ function select(thread, navigate = false, target) {
   $('history-bound').hidden = true; $('older').hidden = true; $('new-content').hidden = true;
   delete $('older').parentElement.dataset.paged;
   $('draft').value = drafts.get(thread.id) ?? ''; $('transcript').replaceChildren(); previousScrollTop = scroller.scrollTop; showActivity('Connecting', 'connecting'); resizeDraft(); updateComposer();
+  void restoreThreadImages(thread.id);
   source = new EventSource(`/api/threads/${thread.id}/events`);
   const current = epoch;
   source.addEventListener('ready', () => { if (current === epoch) void hydrate(); });
@@ -774,9 +811,10 @@ function updateComposer() {
   const activeTurnId = selected?.status.type === 'active' && selected.latestTurn?.status === 'inProgress' ? selected.latestTurn.id : null;
   const targetTurnId = activeTurnId ?? (questionReply ? selected.question.turnId : null);
   const locked = pending && (['sending', 'outcome-unknown'].includes(pending.state) || (pending.state === 'accepted' && (!targetTurnId || pending.turnId !== targetTurnId)));
-  const draftImages = selected ? attachments.get(selected.id) ?? [] : [];
-  $('send').disabled = !selected || !connected || !ready || ((!['idle', 'systemError'].includes(selected.status.type) || selected.latestTurn?.status === 'inProgress') && !activeTurnId) || selected.blocked || !!locked || !!preparationCount || (draftImages.length > 0 && !canAttachImages) || (!$('draft').value.trim() && !draftImages.length);
-  $('attach').disabled = !selected || !canAttachImages || !!locked || !!preparationCount || draftImages.length >= MAX_IMAGES;
+  const draftImages = selected && attachments.get(selected.id);
+  const restoring = draftImages === null && !!selected;
+  $('send').disabled = !selected || restoring || !connected || !ready || ((!['idle', 'systemError'].includes(selected.status.type) || selected.latestTurn?.status === 'inProgress') && !activeTurnId) || selected.blocked || !!locked || !!preparationCount || (draftImages?.length > 0 && !canAttachImages) || (!$('draft').value.trim() && !draftImages?.length);
+  $('attach').disabled = !selected || restoring || !canAttachImages || !!locked || !!preparationCount || draftImages?.length >= MAX_IMAGES;
   $('attach').title = canAttachImages ? 'Attach images' : 'Image attachments unavailable';
   $('send').setAttribute('aria-label', pending?.state === 'sending' ? 'Sending…' : 'Send');
   $('send').setAttribute('aria-busy', String(pending?.state === 'sending'));
@@ -858,7 +896,7 @@ function readImage(file) {
   });
 }
 async function addImageFiles(fileList) {
-  if (!selected || !canAttachImages) return;
+  if (!selected || !canAttachImages || attachments.get(selected.id) === null) return;
   const threadId = selected.id, batch = [...fileList].filter(file => file.type.startsWith('image/'));
   const current = attachments.get(threadId) ?? [];
   if (!batch.length) return;
@@ -878,6 +916,7 @@ async function addImageFiles(fileList) {
 function applySubmission(threadId, result) {
   const previous = submissions.get(threadId);
   if (!previous || previous.id !== result.id || result.threadId !== threadId) return;
+  if (result.turnId && previous.imageIds?.length && attachments.get(threadId) === null) return;
   Object.assign(previous, result);
   // Only clear the captured draft once acceptance is authoritative. Preserve edits made meanwhile.
   if (result.turnId) {
@@ -900,6 +939,7 @@ function applySubmission(threadId, result) {
       }).catch(() => { if (run === preparationEpoch && authenticated) imageStorageError(); });
     }
   }
+  updateDraftLabel(threadId);
   persistDrafts(); updateComposer();
 }
 async function checkSubmission(threadId) {
@@ -1099,11 +1139,8 @@ async function bootstrap() {
     await restoreImages();
     if (!authenticated) return;
     for (const record of await api('/api/submissions')) {
-      const previous = submissions.get(record.threadId);
-      if (!previous || previous.id === record.id) {
-        submissions.set(record.threadId, { ...previous, ...record });
-        applySubmission(record.threadId, record);
-      }
+      if (!submissions.has(record.threadId)) submissions.set(record.threadId, { ...record });
+      applySubmission(record.threadId, record);
       void checkSubmission(record.threadId);
     }
     await status();

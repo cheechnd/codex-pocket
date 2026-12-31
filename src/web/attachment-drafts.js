@@ -21,6 +21,8 @@ async function transaction(mode, operation) {
     tx.onabort = () => reject(tx.error ?? new Error('Screenshot storage was interrupted'));
   });
 }
-export const loadAttachmentDrafts = () => transaction('readonly', store => store.getAll());
+// Empty drafts are deleted, so a key alone means the conversation has images.
+export const attachmentDraftIds = () => transaction('readonly', store => store.getAllKeys(undefined, 32));
+export const loadAttachmentDraft = threadId => transaction('readonly', store => store.get(threadId));
 export const saveAttachmentDrafts = (threadId, images) => transaction('readwrite', store => images.length ? store.put({ threadId, images }) : store.delete(threadId));
 export const clearAttachmentDrafts = () => transaction('readwrite', store => store.clear());

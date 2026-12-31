@@ -808,12 +808,15 @@ test('text drafts survive refresh per conversation and clear only after a confir
   await page.getByRole('button', { name: /Other conversation/ }).click();
   await page.getByLabel('Message', { exact: true }).fill('Other draft');
   await page.reload();
+  await expect(page.locator('#threads .thread-draft')).toHaveCount(2);
   await page.getByRole('button', { name: /Other conversation/ }).click();
   await expect(page.getByLabel('Message', { exact: true })).toHaveValue('Other draft');
   expect(sends).toBe(0);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByLabel('Message', { exact: true })).toHaveValue('');
+  await expect(page.locator('[data-thread-id="thread-2"] .thread-draft')).toHaveCount(0);
   await page.reload();
+  await expect(page.locator('#threads .thread-draft')).toHaveCount(1);
   await page.getByRole('button', { name: /Other conversation/ }).click();
   await expect(page.getByLabel('Message', { exact: true })).toHaveValue('');
   await page.getByRole('button', { name: '← Conversations' }).click();
