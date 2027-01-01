@@ -64,7 +64,9 @@ function updateDraftLabel(threadId, top = $('threads').querySelector(`[data-thre
   if (!hasDraft(threadId)) { label?.remove(); return; }
   if (label) return;
   const draft = document.createElement('span');
-  draft.className = 'thread-draft'; draft.textContent = 'Draft';
+  draft.className = 'thread-draft'; draft.title = 'Draft';
+  draft.setAttribute('role', 'img'); draft.setAttribute('aria-label', 'Draft');
+  draft.append(icon('pencil'));
   top.querySelector('time').before(draft);
 }
 function setDraft(threadId, text) {
@@ -183,7 +185,7 @@ const setView = view => { $('app').dataset.view = view; $('welcome').hidden = vi
 function icon(kind) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS(svg.namespaceURI, 'path');
-  path.setAttribute('d', ({ chevron: 'm9 5 7 7-7 7', copy: 'M9 5H5v14h10v-4M9 3h10v12H9z', check: 'm5 12 4 4L19 6', up: 'M12 19V5m-6 6 6-6 6 6', folder: 'M3 7V5h7l2 2h9v13H3Z' })[kind]); svg.append(path); return svg;
+  path.setAttribute('d', ({ pencil: 'M3 16.5 14.5 5l4.5 4.5L7.5 21 2 22zM16 3.5l1-1a2 2 0 0 1 3 0L21.5 4a2 2 0 0 1 0 3l-1 1z', chevron: 'm9 5 7 7-7 7', copy: 'M9 5H5v14h10v-4M9 3h10v12H9z', check: 'm5 12 4 4L19 6', up: 'M12 19V5m-6 6 6-6 6 6', folder: 'M3 7V5h7l2 2h9v13H3Z' })[kind]); svg.append(path); return svg;
 }
 function projectName(thread) { return thread.cwd?.split('/').filter(Boolean).at(-1) || 'Codex'; }
 function avatarFor(thread) {

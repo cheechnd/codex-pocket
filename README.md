@@ -55,7 +55,7 @@ safe Markdown (bold, lists, links, quotes, tables and code) with copy controls. 
 including during generation, so partial and completed representations are merged
 by turn/item ID without appending overlapping deltas.
 
-**Draft** beside a conversation title means you have unsent text or screenshots
+An amber pencil beside a conversation title means you have unsent text or screenshots
 on this device. Text drafts are saved per conversation in localStorage and survive refreshes
 and closing/reopening the app in the same browser. Confirmed sends clear only their captured text; newer
 edits are preserved. Unpairing clears saved drafts. Screenshot drafts are saved per conversation in

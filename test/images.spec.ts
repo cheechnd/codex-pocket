@@ -296,7 +296,7 @@ test('unknown image send preserves the draft and does not blindly resend; unsafe
   expect(await page.evaluate(() => performance.getEntriesByType('resource').some(entry => entry.name.includes('unsafe.example.invalid')))).toBe(false);
 });
 
-const draftLabel = (page: Page, id: string) => page.locator(`[data-thread-id="${id}"] .thread-top`).getByText('Draft', { exact: true });
+const draftLabel = (page: Page, id: string) => page.locator(`[data-thread-id="${id}"] .thread-top`).locator('[role="img"][aria-label="Draft"]');
 
 test('draft label follows text and images in place across projects and reload without reading image bytes', async ({ page, request }) => {
   await page.setViewportSize({ width: 1024, height: 844 });
@@ -324,7 +324,9 @@ test('draft label follows text and images in place across projects and reload wi
   await input.fill('  \n ');
   await expect(first).toHaveCount(0);
   await input.fill('unfinished');
-  await expect(first).toBeVisible();
+  await expect(first.locator('svg')).toBeVisible();
+  await expect(first).toHaveText('');
+  await expect(rows.first()).toHaveAccessibleName(/Draft/);
   await expect(rows.first().locator('.thread-state')).toBeVisible();
   await input.fill('  ');
   await expect(first).toHaveCount(0);
